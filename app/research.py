@@ -27,18 +27,34 @@ def _chat(prompt: str, max_tokens: int = 350) -> str:
         return resp.json()["choices"][0]["message"]["content"]
 
 
+def _llm_plan(question: str) -> list[str] | None:
+    try:
+        out = _chat(
+            f"Break this research question into 2-3 short sub-questions, one per line, no numbering:\n{question}",
+            max_tokens=150,
+        )
+        subs = [ln.strip("-*• ").strip() for ln in out.splitlines() if ln.strip()]
+        return subs[:3] if subs else None
+    except Exception:  # noqa: BLE001 - fall back to a heuristic plan
+        return None
+
+
+def _llm_synthesize(question: str, hits: list[dict]) -> str | None:
+    try:
+        ctx = "\n\n".join(f"[{h['id']}] {h['text']}" for h in hits)
+        return _chat(
+            f"Context:\n{ctx}\n\nQuestion: {question}\nAnswer concisely, citing [id] for every claim.",
+            max_tokens=350,
+        )
+    except Exception:  # noqa: BLE001 - fall back to top evidence
+        return None
+
+
 def plan(question: str) -> list[str]:
     if settings.llm_enabled:
-        try:
-            out = _chat(
-                f"Break this research question into 2-3 short sub-questions, one per line, no numbering:\n{question}",
-                max_tokens=150,
-            )
-            subs = [ln.strip("-*• ").strip() for ln in out.splitlines() if ln.strip()]
-            if subs:
-                return subs[:3]
-        except Exception:  # noqa: BLE001
-            pass
+        subs = _llm_plan(question)
+        if subs:
+            return subs
     parts = [p.strip() for p in re.split(r"\band\b|;|\?|,", question) if p.strip()]
     return parts[:3] or [question.strip()]
 
@@ -61,12 +77,8 @@ def research(question: str) -> dict:
     hits = list(seen.values())
 
     if settings.llm_enabled and hits:
-        try:
-            ctx = "\n\n".join(f"[{h['id']}] {h['text']}" for h in hits)
-            answer = _chat(
-                f"Context:\n{ctx}\n\nQuestion: {question}\nAnswer concisely, citing [id] for every claim.",
-                max_tokens=350,
-            )
+        answer = _llm_synthesize(question, hits)
+        if answer:
             return {
                 "question": question,
                 "answer": answer,
@@ -74,8 +86,6 @@ def research(question: str) -> dict:
                 "citations": [h["id"] for h in hits],
                 "mode": "llm",
             }
-        except Exception:  # noqa: BLE001
-            pass
 
     answer = hits[0]["text"] if hits else "No evidence found."
     return {
