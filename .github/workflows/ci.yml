@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --with ruff ruff check .
+      - run: |
+          uv run python -c "
+          from app.research import plan, gather, research
+          q = 'What is hybrid search and how does it compare to naive RAG?'
+          subs = plan(q)
+          assert subs, 'plan should return sub-questions'
+          steps = gather(subs)
+          assert steps and all('evidence' in s for s in steps)
+          out = research(q)
+          assert out['answer'] and out['steps']
+          print('research ok:', len(out['steps']), 'steps,', len(out['citations']), 'citations')
+          "
